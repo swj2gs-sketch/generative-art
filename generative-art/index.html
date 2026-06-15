@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>ジェネラティブアート</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #0a0a0f; color: #fff; font-family: 'Segoe UI', sans-serif; display: flex; height: 100vh; overflow: hidden; }
+  #canvas { flex: 1; cursor: crosshair; }
+  #panel {
+    width: 220px; background: rgba(255,255,255,0.05); backdrop-filter: blur(10px);
+    border-left: 1px solid rgba(255,255,255,0.1); padding: 20px; display: flex;
+    flex-direction: column; gap: 16px; overflow-y: auto;
+  }
+  h1 { font-size: 14px; letter-spacing: 2px; color: #aaa; text-transform: uppercase; }
+  .group { display: flex; flex-direction: column; gap: 6px; }
+  label { font-size: 11px; color: #888; display: flex; justify-content: space-between; }
+  label span { color: #fff; }
+  input[type=range] {
+    width: 100%; accent-color: #7c6cf8; height: 4px; cursor: pointer;
+  }
+  .swatch-row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .swatch {
+    width: 28px; height: 28px; border-radius: 50%; cursor: pointer;
+    border: 2px solid transparent; transition: border 0.2s; flex-shrink: 0;
+  }
+  .swatch.active { border-color: #fff; }
+  button {
+    padding: 9px; border: 1px solid rgba(255,255,255,0.15); background: rgba(255,255,255,0.07);
+    color: #fff; border-radius: 8px; cursor: pointer; font-size: 12px; transition: background 0.2s;
+  }
+  button:hover { background: rgba(255,255,255,0.15); }
+  #saveBtn { background: rgba(124,108,248,0.3); border-color: #7c6cf8; }
+  #saveBtn:hover { background: rgba(124,108,248,0.5); }
+  .mode-row { display: flex; gap: 6px; }
+  .mode-row button { flex: 1; font-size: 11px; padding: 6px; }
+  .mode-row button.active { background: rgba(124,108,248,0.4); border-color: #7c6cf8; }
+  hr { border: none; border-top: 1px solid rgba(255,255,255,0.08); }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<div id="panel">
+  <h1>🎨 ジェネラティブアート</h1>
+  <hr>
+
+  <div class="group">
+    <label>モード</label>
+    <div class="mode-row">
+      <button class="active" data-mode="particles">粒子</button>
+      <button data-mode="lines">線</button>
+      <button data-mode="spiral">渦</button>
+    </div>
+  </div>
+
+  <div class="group">
+    <label>粒子数 <span id="countVal">120</span></label>
+    <input type="range" id="count" min="20" max="400" value="120">
+  </div>
+
+  <div class="group">
+    <label>速度 <span id="speedVal">1.5</span></label>
+    <input type="range" id="speed" min="1" max="50" value="15">
+  </div>
+
+  <div class="group">
+    <label>サイズ <span id="sizeVal">3</span></label>
+    <input type="range" id="size" min="1" max="20" value="3">
+  </div>
+
+  <div class="group">
+    <label>接続距離 <span id="linkVal">120</span></label>
+    <input type="range" id="link" min="0" max="300" value="120">
+  </div>
+
+  <div class="group">
+    <label>残像 <span id="trailVal">0.15</span></label>
+    <input type="range" id="trail" min="1" max="30" value="5">
+  </div>
+
+  <hr>
+  <div class="group">
+    <label>カラーパレット</label>
+    <div class="swatch-row" id="swatches"></div>
+  </div>
+
+  <hr>
+  <button id="pauseBtn">⏸ 一時停止</button>
+  <button id="clearBtn">🗑 クリア</button>
+  <button id="saveBtn">💾 画像保存</button>
+</div>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+const palettes = [
+  { name: 'Purple', colors: ['#7c6cf8','#c084fc','#f0abfc','#818cf8'] },
+  { name: 'Fire',   colors: ['#f97316','#ef4444','#fbbf24','#fb923c'] },
+  { name: 'Ocean',  colors: ['#06b6d4','#3b82f6','#6366f1','#22d3ee'] },
+  { name: 'Nature', colors: ['#22c55e','#86efac','#a3e635','#4ade80'] },
+  { name: 'Rose',   colors: ['#f43f5e','#fb7185','#fda4af','#e11d48'] },
+  { name: 'Mono',   colors: ['#ffffff','#d1d5db','#9ca3af','#6b7280'] },
+];
+
+let currentPalette = 0;
+let mode = 'particles';
+let paused = false;
+let particles = [];
+let animId;
+
+const params = {
+  count: 120, speed: 1.5, size: 3, link: 120, trail: 0.15
+};
+
+function resize() {
+  canvas.width = canvas.offsetWidth;
+  canvas.height = canvas.offsetHeight;
+}
+
+class Particle {
+  constructor() { this.reset(true); }
+  reset(init) {
+    this.x = Math.random() * canvas.width;
+    this.y = init ? Math.random() * canvas.height : (Math.random() < 0.5 ? -10 : canvas.height + 10);
+    this.vx = (Math.random() - 0.5) * params.speed;
+    this.vy = (Math.random() - 0.5) * params.speed;
+    const pal = palettes[currentPalette].colors;
+    this.color = pal[Math.floor(Math.random() * pal.length)];
+    this.angle = Math.random() * Math.PI * 2;
+    this.angleSpeed = (Math.random() - 0.5) * 0.03;
+    this.r = params.size;
+  }
+  update() {
+    if (mode === 'spiral') {
+      this.angle += this.angleSpeed * params.speed * 0.3;
+      const cx = canvas.width / 2, cy = canvas.height / 2;
+      const dist = Math.hypot(this.x - cx, this.y - cy);
+      this.vx += (Math.cos(this.angle) * 0.5 - (this.x - cx) * 0.001) * params.speed * 0.1;
+      this.vy += (Math.sin(this.angle) * 0.5 - (this.y - cy) * 0.001) * params.speed * 0.1;
+      this.vx *= 0.98; this.vy *= 0.98;
+    } else {
+      this.vx += (Math.random() - 0.5) * 0.2;
+      this.vy += (Math.random() - 0.5) * 0.2;
+      const maxV = params.speed;
+      const spd = Math.hypot(this.vx, this.vy);
+      if (spd > maxV) { this.vx = this.vx / spd * maxV; this.vy = this.vy / spd * maxV; }
+    }
+    this.x += this.vx;
+    this.y += this.vy;
+    if (this.x < -50 || this.x > canvas.width + 50 || this.y < -50 || this.y > canvas.height + 50) {
+      this.reset(false);
+    }
+  }
+  draw() {
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.r, 0, Math.PI * 2);
+    ctx.fillStyle = this.color;
+    ctx.shadowColor = this.color;
+    ctx.shadowBlur = this.r * 3;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+}
+
+function spawnParticles() {
+  while (particles.length < params.count) particles.push(new Particle());
+  while (particles.length > params.count) particles.pop();
+}
+
+function drawLines() {
+  for (let i = 0; i < particles.length; i++) {
+    for (let j = i + 1; j < particles.length; j++) {
+      const dx = particles[i].x - particles[j].x;
+      const dy = particles[i].y - particles[j].y;
+      const d = Math.hypot(dx, dy);
+      if (d < params.link) {
+        const alpha = 1 - d / params.link;
+        if (mode === 'lines') {
+          ctx.beginPath();
+          ctx.moveTo(particles[i].x, particles[i].y);
+          ctx.lineTo(particles[j].x, particles[j].y);
+          ctx.strokeStyle = particles[i].color;
+          ctx.globalAlpha = alpha * 0.6;
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(particles[i].x, particles[i].y);
+          ctx.lineTo(particles[j].x, particles[j].y);
+          ctx.strokeStyle = particles[i].color;
+          ctx.globalAlpha = alpha * 0.3;
+          ctx.lineWidth = 0.5;
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+      }
+    }
+  }
+}
+
+function frame() {
+  ctx.fillStyle = `rgba(10,10,15,${params.trail})`;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  drawLines();
+  for (const p of particles) { p.update(); p.draw(); }
+  animId = requestAnimationFrame(frame);
+}
+
+// Mouse interaction
+canvas.addEventListener('mousemove', e => {
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  for (const p of particles) {
+    const dx = p.x - mx, dy = p.y - my;
+    const d = Math.hypot(dx, dy);
+    if (d < 100) {
+      p.vx += dx / d * 1.5;
+      p.vy += dy / d * 1.5;
+    }
+  }
+});
+
+// Controls
+function bindSlider(id, valId, key, transform) {
+  const el = document.getElementById(id);
+  const vEl = document.getElementById(valId);
+  el.addEventListener('input', () => {
+    params[key] = transform(+el.value);
+    vEl.textContent = params[key];
+    if (key === 'count') spawnParticles();
+    if (key === 'size') particles.forEach(p => p.r = params.size);
+    if (key === 'speed') {
+      const ratio = params.speed / (transform(+el.value - 1) || 1);
+      particles.forEach(p => { p.vx *= ratio; p.vy *= ratio; });
+    }
+  });
+}
+bindSlider('count', 'countVal', 'count', v => v);
+bindSlider('speed', 'speedVal', 'speed', v => +(v / 10).toFixed(1));
+bindSlider('size',  'sizeVal',  'size',  v => v);
+bindSlider('link',  'linkVal',  'link',  v => v);
+bindSlider('trail', 'trailVal', 'trail', v => +(v / 100 * 0.5 + 0.02).toFixed(2));
+
+// Mode buttons
+document.querySelectorAll('[data-mode]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    mode = btn.dataset.mode;
+    document.querySelectorAll('[data-mode]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+  });
+});
+
+// Palette swatches
+const swatchContainer = document.getElementById('swatches');
+palettes.forEach((pal, i) => {
+  const s = document.createElement('div');
+  s.className = 'swatch' + (i === 0 ? ' active' : '');
+  s.title = pal.name;
+  s.style.background = `linear-gradient(135deg, ${pal.colors[0]}, ${pal.colors[2]})`;
+  s.addEventListener('click', () => {
+    currentPalette = i;
+    document.querySelectorAll('.swatch').forEach(x => x.classList.remove('active'));
+    s.classList.add('active');
+    particles.forEach(p => {
+      const c = pal.colors[Math.floor(Math.random() * pal.colors.length)];
+      p.color = c;
+    });
+  });
+  swatchContainer.appendChild(s);
+});
+
+document.getElementById('pauseBtn').addEventListener('click', function() {
+  paused = !paused;
+  this.textContent = paused ? '▶ 再生' : '⏸ 一時停止';
+  if (!paused) frame();
+  else cancelAnimationFrame(animId);
+});
+
+document.getElementById('clearBtn').addEventListener('click', () => {
+  ctx.fillStyle = '#0a0a0f';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  particles = [];
+  spawnParticles();
+});
+
+document.getElementById('saveBtn').addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.download = `art-${Date.now()}.png`;
+  a.href = canvas.toDataURL('image/png');
+  a.click();
+});
+
+// Init
+window.addEventListener('resize', () => { resize(); ctx.fillStyle = '#0a0a0f'; ctx.fillRect(0,0,canvas.width,canvas.height); });
+resize();
+ctx.fillStyle = '#0a0a0f';
+ctx.fillRect(0, 0, canvas.width, canvas.height);
+spawnParticles();
+frame();
+</script>
+</body>
+</html>
